@@ -162,7 +162,10 @@ public:
   explicit EgsCloudSaves(EgsPlatform &platform) noexcept : m_platform(platform) {}
 
   bool write(nx::string_view key, nx::string_view value) override;
-  [[nodiscard]] nx::string read(nx::string_view key) const override;
+  bool request_read(nx::string_view key) override;
+  [[nodiscard]] const store::CloudRead &last_read() const override {
+    return m_read;
+  }
   [[nodiscard]] bool exists(nx::string_view key) const override;
   bool remove(nx::string_view key) override;
   [[nodiscard]] nx::vector<nx::string> keys() const override;
@@ -194,8 +197,8 @@ private:
   // Read/write both stage their bytes here across the streaming callbacks -
   // one in-flight transfer of each kind at a time, same simplification
   // store_steam's async ops already use.
-  mutable nx::string m_read_buffer;
-  mutable nx::string m_pending_read_key;
+  store::CloudRead m_read;
+  nx::string m_read_buffer;
   nx::string m_write_buffer;
   usize m_write_offset = 0;
   nx::vector<nx::string> m_keys;

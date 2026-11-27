@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 namespace nxm::store_egs {
 namespace {
@@ -452,33 +453,32 @@ void EOS_CALL EgsCloudSaves::write_complete_callback(
               static_cast<i32>(data->ResultCode));
 }
 
-nx::string EgsCloudSaves::read(const nx::string_view key) const {
-  if (!m_platform.has_product_user())
-    return {};
+bool EgsCloudSaves::request_read(const nx::string_view key) {
+  if (!m_platform.has_product_user() ||
+      m_read.status == store::CloudReadStatus::Pending)
+    return false;
   EOS_HPlayerDataStorage storage =
       EOS_Platform_GetPlayerDataStorageInterface(m_platform.handle());
 
   m_read_buffer.clear();
-  m_pending_read_key = nx::string(key);
+  m_read = {.key = nx::string(key), .status = store::CloudReadStatus::Pending};
 
   EOS_PlayerDataStorage_ReadFileOptions options{};
   options.ApiVersion = EOS_PLAYERDATASTORAGE_READFILE_API_LATEST;
   options.LocalUserId = m_platform.product_user_id();
-  options.Filename = m_pending_read_key.c_str();
+  options.Filename = m_read.key.c_str();
   options.ReadChunkLengthBytes = 4096;
   options.ReadFileDataCallback = &EgsCloudSaves::read_data_callback;
 
-  EOS_HPlayerDataStorageFileTransferRequest request = EOS_PlayerDataStorage_ReadFile(
-      storage, &options, const_cast<EgsCloudSaves *>(this),
-      &EgsCloudSaves::read_complete_callback);
-  if (request == nullptr)
-    return {};
+  EOS_HPlayerDataStorageFileTransferRequest request =
+      EOS_PlayerDataStorage_ReadFile(storage, &options, this,
+                                     &EgsCloudSaves::read_complete_callback);
+  if (request == nullptr) {
+    m_read.status = store::CloudReadStatus::Failed;
+    return false;
+  }
   EOS_PlayerDataStorageFileTransferRequest_Release(request);
-  // The read is asynchronous - like every other query in this module, the
-  // first call after a change returns whatever was cached before (empty,
-  // the first time), and the real content lands once EgsPlatform::tick()
-  // dispatches the completion callback below.
-  return m_read_buffer;
+  return true;
 }
 
 EOS_PlayerDataStorage_EReadResult EOS_CALL EgsCloudSaves::read_data_callback(
@@ -491,11 +491,18 @@ EOS_PlayerDataStorage_EReadResult EOS_CALL EgsCloudSaves::read_data_callback(
 
 void EOS_CALL EgsCloudSaves::read_complete_callback(
     const EOS_PlayerDataStorage_ReadFileCallbackInfo *const data) {
-  if (data->ResultCode != EOS_EResult::EOS_Success) {
+  EgsCloudSaves &self = *static_cast<EgsCloudSaves *>(data->ClientData);
+  if (data->ResultCode == EOS_EResult::EOS_Success) {
+    self.m_read.value = std::move(self.m_read_buffer);
+    self.m_read.status = store::CloudReadStatus::Found;
+  } else if (data->ResultCode == EOS_EResult::EOS_NotFound) {
+    self.m_read.status = store::CloudReadStatus::Missing;
+  } else {
     nx::logw(log_store_egs, "EOS_PlayerDataStorage_ReadFile failed: {}",
               static_cast<i32>(data->ResultCode));
-    static_cast<EgsCloudSaves *>(data->ClientData)->m_read_buffer.clear();
+    self.m_read.status = store::CloudReadStatus::Failed;
   }
+  self.m_read_buffer = nx::string{};
 }
 
 bool EgsCloudSaves::exists(const nx::string_view key) const {
