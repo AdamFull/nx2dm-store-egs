@@ -27,10 +27,10 @@ namespace nxm::store_egs {
 /// client_secret is a real secret - this file likely shouldn't be committed
 /// to a public repository. `encryption_key` (a 64-character hex string, EOS
 /// requires exactly that shape) is optional - it only matters for cloud
-/// saves (EOS_PlayerDataStorage encrypts at rest); a placeholder is used
-/// when absent, which works but means a later real key change makes
-/// existing saves unreadable, so set a real one before shipping if this
-/// module's cloud saves are used.
+/// saves (EOS_PlayerDataStorage encrypts at rest). A key of another shape
+/// refuses the file. When absent, a placeholder every game shares is used
+/// with a warning; a later real key makes existing saves unreadable, so set
+/// one before shipping if this module's cloud saves are used.
 inline constexpr nx::string_view kDefaultConfigPath = "/config/store_egs.ini";
 
 struct ServiceConfig {

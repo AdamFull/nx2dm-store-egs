@@ -95,6 +95,31 @@ TEST_CASE("store_egs config: an explicit encryption_key overrides the "
   nx::vfs::unmount(mount);
 }
 
+TEST_CASE("store_egs config: an encryption_key EOS cannot take is refused") {
+  const VfsScope scope;
+  REQUIRE(scope.initialized);
+  nx::vfs::MemoryDevice *const memory = nx::vfs::make_memory_device();
+  REQUIRE(memory != nullptr);
+  const nx::vfs::MountId mount = nx::vfs::mount("/", memory);
+  const auto load_with = [&](const nx::string_view key) {
+    nx::string document(kValid);
+    document += "encryption_key = ";
+    document += key;
+    document += "\n";
+    memory->add("/config/store_egs.ini", as_bytes(document.view()));
+    return load_project_config(test_io()).has_value();
+  };
+  CHECK(load_with(
+      "0123456789abcdefABCDEF0123456789abcdef0123456789abcdef0123456789"));
+  CHECK_FALSE(load_with("abc"));
+  CHECK_FALSE(load_with(
+      "g123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"));
+  CHECK_FALSE(load_with(
+      "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0"));
+
+  nx::vfs::unmount(mount);
+}
+
 TEST_CASE("store_egs config: any missing required field is refused") {
   const VfsScope scope;
   REQUIRE(scope.initialized);

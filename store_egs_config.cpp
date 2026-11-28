@@ -3,6 +3,8 @@
 #include "core/foundation/diagnostics/log.h"
 #include "core/foundation/serialization/async_documents.h"
 
+#include <algorithm>
+
 namespace nxm::store_egs {
 namespace {
 
@@ -54,14 +56,27 @@ std::optional<ServiceConfig> load_project_config(nx::vfs::AsyncIoService &io,
   config.deployment_id = *deployment_id;
   config.client_id = *client_id;
   config.client_secret = *client_secret;
-  if (const nx::string *const key = parsed->find("store_egs", "encryption_key"))
+  if (const nx::string *const key =
+          parsed->find("store_egs", "encryption_key")) {
+    const bool hex = std::ranges::all_of(key->view(), [](const char c) {
+      return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
+             (c >= 'A' && c <= 'F');
+    });
+    if (key->size() != 64u || !hex) {
+      nx::logw(log_store_egs,
+               "config: '{}' [store_egs] encryption_key is not 64 hex digits",
+               path);
+      return {};
+    }
     config.encryption_key = *key;
-  else
-    // A valid-shaped (64 hex chars) placeholder - EOS requires this exact
-    // length to configure PlayerDataStorage encryption at all, but this
-    // module works without one being set to a real value until cloud saves
-    // are actually used.
+  } else {
+    // EOS configures PlayerDataStorage only with a key of this shape.
+    nx::logw(log_store_egs,
+             "config: '{}' sets no [store_egs] encryption_key; cloud saves "
+             "are enciphered with a placeholder every game shares",
+             path);
     config.encryption_key = nx::string(64, '0');
+  }
   return config;
 }
 }
