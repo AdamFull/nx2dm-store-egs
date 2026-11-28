@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <utility>
 
 namespace nxm::store_egs {
@@ -186,8 +187,13 @@ void EgsIap::on_checkout_result(const EOS_EResult result) {
 // -- EgsAchievements (Achievements + Stats) --------------------------
 
 bool EgsAchievements::unlock(const nx::string_view id) {
-  if (!m_platform.has_product_user())
+  if (!m_platform.has_product_user() || id.empty())
     return false;
+  if (is_unlocked(id))
+    return true;
+  for (const nx::string &submitted : m_unlocking)
+    if (submitted.view() == id)
+      return true;
   EOS_HAchievements achievements =
       EOS_Platform_GetAchievementsInterface(m_platform.handle());
 
@@ -200,9 +206,26 @@ bool EgsAchievements::unlock(const nx::string_view id) {
   options.AchievementIds = names;
   options.AchievementsCount = 1;
 
-  EOS_Achievements_UnlockAchievements(achievements, &options, nullptr, nullptr);
-  m_unlocked_ids.push_back(name);
+  EOS_Achievements_UnlockAchievements(achievements, &options, this,
+                                      &EgsAchievements::unlock_callback);
+  m_unlocking.push_back(name);
+  ++m_unlocks_in_flight;
   return true;
+}
+
+void EOS_CALL EgsAchievements::unlock_callback(
+    const EOS_Achievements_OnUnlockAchievementsCompleteCallbackInfo *const data) {
+  auto *const self = static_cast<EgsAchievements *>(data->ClientData);
+  if (data->ResultCode == EOS_EResult::EOS_Success)
+    self->m_unlock_succeeded = true;
+  else
+    nx::logw(log_store_egs, "EOS_Achievements_UnlockAchievements failed: {}",
+             static_cast<i32>(data->ResultCode));
+  if (self->m_unlocks_in_flight > 0 && --self->m_unlocks_in_flight > 0)
+    return;
+  self->m_unlocking.clear();
+  if (std::exchange(self->m_unlock_succeeded, false))
+    self->refresh_player_achievements();
 }
 
 bool EgsAchievements::is_unlocked(const nx::string_view id) const {
@@ -325,7 +348,10 @@ void EgsAchievements::on_query_player_achievements_result(const EOS_EResult resu
 }
 
 bool EgsAchievements::set_stat(const nx::string_view id, const f64 value) {
-  if (!m_platform.has_product_user())
+  if (!m_platform.has_product_user() || !std::isfinite(value) ||
+      value != std::trunc(value) ||
+      value < nx::cast<f64>(std::numeric_limits<i32>::min()) ||
+      value > nx::cast<f64>(std::numeric_limits<i32>::max()))
     return false;
   EOS_HStats stats = EOS_Platform_GetStatsInterface(m_platform.handle());
 
@@ -341,9 +367,19 @@ bool EgsAchievements::set_stat(const nx::string_view id, const f64 value) {
   options.Stats = &ingest;
   options.StatsCount = 1;
 
-  EOS_Stats_IngestStat(stats, &options, nullptr, nullptr);
-  m_stats.insert_or_assign(name, value);
+  EOS_Stats_IngestStat(stats, &options, this, &EgsAchievements::ingest_callback);
   return true;
+}
+
+void EOS_CALL EgsAchievements::ingest_callback(
+    const EOS_Stats_IngestStatCompleteCallbackInfo *const data) {
+  auto *const self = static_cast<EgsAchievements *>(data->ClientData);
+  if (data->ResultCode != EOS_EResult::EOS_Success) {
+    nx::logw(log_store_egs, "EOS_Stats_IngestStat failed: {}",
+             static_cast<i32>(data->ResultCode));
+    return;
+  }
+  self->refresh_stats();
 }
 
 f64 EgsAchievements::stat(const nx::string_view id) const {

@@ -116,9 +116,14 @@ class EgsAchievements final : public store::StoreAchievements {
 public:
   explicit EgsAchievements(EgsPlatform &platform) noexcept : m_platform(platform) {}
 
+  /// Submits an unlock once; is_unlocked() answers true only after EOS
+  /// confirms it and the player's achievements are read again.
   bool unlock(nx::string_view id) override;
   [[nodiscard]] bool is_unlocked(nx::string_view id) const override;
   [[nodiscard]] nx::vector<nx::string> achievement_ids() const override;
+  /// Ingests @p value, a whole number in i32's range, which EOS aggregates
+  /// as the stat is defined (a sum, a maximum, ...); stat() reads the
+  /// aggregate once the ingest lands and the stats are read again.
   bool set_stat(nx::string_view id, f64 value) override;
   [[nodiscard]] f64 stat(nx::string_view id) const override;
 
@@ -147,6 +152,10 @@ private:
       const EOS_Achievements_OnQueryPlayerAchievementsCompleteCallbackInfo *data);
   static void EOS_CALL
   query_stats_callback(const EOS_Stats_OnQueryStatsCompleteCallbackInfo *data);
+  static void EOS_CALL unlock_callback(
+      const EOS_Achievements_OnUnlockAchievementsCompleteCallbackInfo *data);
+  static void EOS_CALL
+  ingest_callback(const EOS_Stats_IngestStatCompleteCallbackInfo *data);
   void on_query_definitions_result(EOS_EResult result);
   void on_query_player_achievements_result(EOS_EResult result);
   void on_query_stats_result(EOS_EResult result);
@@ -154,6 +163,10 @@ private:
   EgsPlatform &m_platform;
   nx::vector<nx::string> m_achievement_ids;
   nx::vector<nx::string> m_unlocked_ids;
+  /// Submitted and not yet confirmed; cleared once none is in flight.
+  nx::vector<nx::string> m_unlocking;
+  u32 m_unlocks_in_flight = 0;
+  bool m_unlock_succeeded = false;
   nx::hash_map<nx::string, f64> m_stats;
 };
 
