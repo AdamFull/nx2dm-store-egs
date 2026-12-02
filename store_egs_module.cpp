@@ -40,6 +40,7 @@ public:
     nxe::ModuleDescriptor out{};
     out.id = "store_egs";
     out.version = {1, 0, 0};
+    out.editing = nxe::ModuleEditing::Idle;
     out.provided_services = PROVIDED_SERVICES;
     // The EOS SDK ships Windows/Linux/macOS - no mobile, no console.
     out.platforms = nxe::ModulePlatform::Windows | nxe::ModulePlatform::Linux |
