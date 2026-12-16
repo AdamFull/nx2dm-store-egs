@@ -206,14 +206,20 @@ private:
   static void EOS_CALL
   query_file_list_callback(const EOS_PlayerDataStorage_QueryFileListCallbackInfo *data);
 
+  /// One upload's bytes, kept until its completion: writes may overlap.
+  struct PendingWrite {
+    EgsCloudSaves *owner = nullptr;
+    nx::string bytes;
+    usize offset = 0;
+  };
+  void finish_write(const PendingWrite *write);
+
   EgsPlatform &m_platform;
-  // Read/write both stage their bytes here across the streaming callbacks -
-  // one in-flight transfer of each kind at a time, same simplification
-  // store_steam's async ops already use.
+  // A read stages its bytes here across the streaming callbacks: one read
+  // is in flight at a time.
   store::CloudRead m_read;
   nx::string m_read_buffer;
-  nx::string m_write_buffer;
-  usize m_write_offset = 0;
+  nx::vector<nx::unique_ptr<PendingWrite>> m_writes;
   nx::vector<nx::string> m_keys;
 };
 

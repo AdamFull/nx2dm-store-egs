@@ -445,8 +445,11 @@ bool EgsCloudSaves::write(const nx::string_view key, const nx::string_view value
   EOS_HPlayerDataStorage storage =
       EOS_Platform_GetPlayerDataStorageInterface(m_platform.handle());
 
-  m_write_buffer = nx::string(value);
-  m_write_offset = 0;
+  PendingWrite *const write =
+      m_writes
+          .emplace_back(nx::make_unique<PendingWrite>(
+              PendingWrite{.owner = this, .bytes = nx::string(value)}))
+          .get();
 
   const nx::string filename(key);
   EOS_PlayerDataStorage_WriteFileOptions options{};
@@ -456,10 +459,13 @@ bool EgsCloudSaves::write(const nx::string_view key, const nx::string_view value
   options.ChunkLengthBytes = 4096;
   options.WriteFileDataCallback = &EgsCloudSaves::write_data_callback;
 
-  EOS_HPlayerDataStorageFileTransferRequest request = EOS_PlayerDataStorage_WriteFile(
-      storage, &options, this, &EgsCloudSaves::write_complete_callback);
-  if (request == nullptr)
+  EOS_HPlayerDataStorageFileTransferRequest request =
+      EOS_PlayerDataStorage_WriteFile(storage, &options, write,
+                                      &EgsCloudSaves::write_complete_callback);
+  if (request == nullptr) {
+    finish_write(write);
     return false;
+  }
   EOS_PlayerDataStorageFileTransferRequest_Release(request);
   return true;
 }
@@ -467,17 +473,16 @@ bool EgsCloudSaves::write(const nx::string_view key, const nx::string_view value
 EOS_PlayerDataStorage_EWriteResult EOS_CALL EgsCloudSaves::write_data_callback(
     const EOS_PlayerDataStorage_WriteFileDataCallbackInfo *const data,
     void *const out_data_buffer, uint32_t *const out_data_written) {
-  EgsCloudSaves &self = *static_cast<EgsCloudSaves *>(data->ClientData);
-  const usize remaining = self.m_write_buffer.size() - self.m_write_offset;
+  PendingWrite &write = *static_cast<PendingWrite *>(data->ClientData);
+  const usize remaining = write.bytes.size() - write.offset;
   if (remaining == 0) {
     *out_data_written = 0;
     return EOS_PlayerDataStorage_EWriteResult::EOS_WR_CompleteRequest;
   }
   const usize to_write =
       nx::min(remaining, static_cast<usize>(data->DataBufferLengthBytes));
-  std::memcpy(out_data_buffer, self.m_write_buffer.data() + self.m_write_offset,
-             to_write);
-  self.m_write_offset += to_write;
+  std::memcpy(out_data_buffer, write.bytes.data() + write.offset, to_write);
+  write.offset += to_write;
   *out_data_written = static_cast<uint32_t>(to_write);
   return EOS_PlayerDataStorage_EWriteResult::EOS_WR_ContinueWriting;
 }
@@ -487,6 +492,14 @@ void EOS_CALL EgsCloudSaves::write_complete_callback(
   if (data->ResultCode != EOS_EResult::EOS_Success)
     nx::logw(log_store_egs, "EOS_PlayerDataStorage_WriteFile failed: {}",
               static_cast<i32>(data->ResultCode));
+  const auto *const write = static_cast<const PendingWrite *>(data->ClientData);
+  write->owner->finish_write(write);
+}
+
+void EgsCloudSaves::finish_write(const PendingWrite *const write) {
+  std::erase_if(m_writes, [write](const nx::unique_ptr<PendingWrite> &pending) {
+    return pending.get() == write;
+  });
 }
 
 bool EgsCloudSaves::request_read(const nx::string_view key) {
