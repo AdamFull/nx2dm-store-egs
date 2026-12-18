@@ -163,3 +163,23 @@ TEST_CASE("store_egs config: an explicit path overrides the default") {
 
   nx::vfs::unmount(mount);
 }
+
+TEST_CASE("store_egs config: sum_stats lists the stats set_stat sends a rise") {
+  const VfsScope scope;
+  REQUIRE(scope.initialized);
+  nx::vfs::MemoryDevice *const memory = nx::vfs::make_memory_device();
+  REQUIRE(memory != nullptr);
+  nx::string document(kValid);
+  document += "sum_stats = kills, laps\n";
+  memory->add("/config/store_egs.ini", as_bytes(document.view()));
+  const nx::vfs::MountId mount = nx::vfs::mount("/", memory);
+
+  const std::optional<nxm::store_egs::ServiceConfig> config =
+      load_project_config(test_io());
+  REQUIRE(config.has_value());
+  REQUIRE(config->sum_stats.size() == 2u);
+  CHECK(config->sum_stats[0] == "kills");
+  CHECK(config->sum_stats[1] == "laps");
+
+  nx::vfs::unmount(mount);
+}

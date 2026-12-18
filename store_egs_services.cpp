@@ -2,7 +2,9 @@
 
 #include "core/foundation/diagnostics/log.h"
 
+#include <algorithm>
 #include <cmath>
+#include <optional>
 #include <cstring>
 #include <limits>
 #include <utility>
@@ -348,18 +350,28 @@ void EgsAchievements::on_query_player_achievements_result(const EOS_EResult resu
 }
 
 bool EgsAchievements::set_stat(const nx::string_view id, const f64 value) {
-  if (!m_platform.has_product_user() || !std::isfinite(value) ||
-      value != std::trunc(value) ||
-      value < nx::cast<f64>(std::numeric_limits<i32>::min()) ||
-      value > nx::cast<f64>(std::numeric_limits<i32>::max()))
+  if (!m_platform.has_product_user())
     return false;
+  const nx::string name(id);
+  const bool summed = std::ranges::find(m_sum_stats, name) != m_sum_stats.end();
+  const auto cached = m_stats.find(name);
+  const std::optional<i32> amount = store::stat_ingest(
+      summed,
+      cached == m_stats.end() ? std::nullopt : std::optional(cached->second),
+      value);
+  if (!amount.has_value())
+    return false;
+  if (summed) {
+    m_stats.insert_or_assign(name, value);
+    if (*amount == 0)
+      return true;
+  }
   EOS_HStats stats = EOS_Platform_GetStatsInterface(m_platform.handle());
 
-  const nx::string name(id);
   EOS_Stats_IngestData ingest{};
   ingest.ApiVersion = EOS_STATS_INGESTDATA_API_LATEST;
   ingest.StatName = name.c_str();
-  ingest.IngestAmount = nx::cast<i32>(value);
+  ingest.IngestAmount = *amount;
 
   EOS_Stats_IngestStatOptions options{};
   options.ApiVersion = EOS_STATS_INGESTSTAT_API_LATEST;
@@ -367,16 +379,20 @@ bool EgsAchievements::set_stat(const nx::string_view id, const f64 value) {
   options.Stats = &ingest;
   options.StatsCount = 1;
 
-  EOS_Stats_IngestStat(stats, &options, this, &EgsAchievements::ingest_callback);
+  ++m_ingests_in_flight;
+  EOS_Stats_IngestStat(stats, &options, this,
+                       &EgsAchievements::ingest_callback);
   return true;
 }
 
 void EOS_CALL EgsAchievements::ingest_callback(
     const EOS_Stats_IngestStatCompleteCallbackInfo *const data) {
   auto *const self = static_cast<EgsAchievements *>(data->ClientData);
+  --self->m_ingests_in_flight;
   if (data->ResultCode != EOS_EResult::EOS_Success) {
     nx::logw(log_store_egs, "EOS_Stats_IngestStat failed: {}",
              static_cast<i32>(data->ResultCode));
+    self->refresh_stats();
     return;
   }
   self->refresh_stats();
@@ -429,9 +445,13 @@ void EgsAchievements::on_query_stats_result(const EOS_EResult result) {
     if (EOS_Stats_CopyStatByIndex(stats, &copy_options, &stat) ==
             EOS_EResult::EOS_Success &&
         stat != nullptr) {
-      if (stat->Name != nullptr)
-        m_stats.insert_or_assign(nx::string(stat->Name),
-                                 static_cast<f64>(stat->Value));
+      if (stat->Name != nullptr) {
+        nx::string name(stat->Name);
+        if (m_ingests_in_flight == 0 ||
+            std::ranges::find(m_sum_stats, name) == m_sum_stats.end())
+          m_stats.insert_or_assign(std::move(name),
+                                   static_cast<f64>(stat->Value));
+      }
       EOS_Stats_Stat_Release(stat);
     }
   }

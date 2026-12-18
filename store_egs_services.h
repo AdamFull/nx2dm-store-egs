@@ -3,6 +3,7 @@
 #include "store_egs/store_egs_platform.h"
 
 #include "store/store_service.h"
+#include "store/store_stat.h"
 
 #include "core/foundation/containers/hash_map.h"
 
@@ -121,9 +122,9 @@ public:
   bool unlock(nx::string_view id) override;
   [[nodiscard]] bool is_unlocked(nx::string_view id) const override;
   [[nodiscard]] nx::vector<nx::string> achievement_ids() const override;
-  /// Ingests @p value, a whole number in i32's range, which EOS aggregates
-  /// as the stat is defined (a sum, a maximum, ...); stat() reads the
-  /// aggregate once the ingest lands and the stats are read again.
+  /// Sets a stat to @p value, a whole number in i32's range. EOS aggregates
+  /// what it is sent as the stat is defined, so a stat set_sum_stats names
+  /// is sent its rise from the value last read or set; another its value.
   bool set_stat(nx::string_view id, f64 value) override;
   [[nodiscard]] f64 stat(nx::string_view id) const override;
 
@@ -139,6 +140,11 @@ public:
   /// EOS already queries every achievement definition/unlock/stat in bulk -
   /// @p stat_ids is ignored, same as store::StoreAchievements::refresh()
   /// documents for any bulk-capable backend.
+  /// The stats EOS defines with SUM aggregation, which it cannot report.
+  void set_sum_stats(nx::vector<nx::string> ids) {
+    m_sum_stats = std::move(ids);
+  }
+
   void refresh(const nx::vector<nx::string> & = {}) override {
     refresh_definitions();
     refresh_player_achievements();
@@ -168,6 +174,10 @@ private:
   u32 m_unlocks_in_flight = 0;
   bool m_unlock_succeeded = false;
   nx::hash_map<nx::string, f64> m_stats;
+  nx::vector<nx::string> m_sum_stats;
+  /// While one is in flight a stats read may predate it, so it leaves the
+  /// summed stats' values as set.
+  u32 m_ingests_in_flight = 0;
 };
 
 class EgsCloudSaves final : public store::StoreCloudSaves {

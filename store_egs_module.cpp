@@ -88,6 +88,7 @@ public:
       platform_config.client_id = config->client_id;
       platform_config.client_secret = config->client_secret;
       platform_config.encryption_key = config->encryption_key;
+      m_achievements.set_sum_stats(config->sum_stats);
       if (m_platform.initialize(platform_config))
         nx::logi(log_store_egs, "attached, Product ID {}", config->product_id);
       else

@@ -1,5 +1,7 @@
 #include "store_egs/store_egs_config.h"
 
+#include "store/store_stat.h"
+
 #include "core/foundation/diagnostics/log.h"
 #include "core/foundation/serialization/async_documents.h"
 
@@ -77,6 +79,8 @@ std::optional<ServiceConfig> load_project_config(nx::vfs::AsyncIoService &io,
              path);
     config.encryption_key = nx::string(64, '0');
   }
+  if (const nx::string *const sums = parsed->find("store_egs", "sum_stats"))
+    config.sum_stats = store::parse_id_list(*sums);
   return config;
 }
 }

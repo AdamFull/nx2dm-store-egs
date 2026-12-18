@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/foundation/core/foundation.h"
 #include "core/foundation/strings/utf8_string.h"
 
 #include <optional>
@@ -22,6 +23,7 @@ namespace nxm::store_egs {
 ///   client_id = ...
 ///   client_secret = ...
 ///   encryption_key = ...
+///   sum_stats = enemies_killed, laps
 ///
 /// The first five are required. Unlike Steam's public App ID, EOS's
 /// client_secret is a real secret - this file likely shouldn't be committed
@@ -30,7 +32,9 @@ namespace nxm::store_egs {
 /// saves (EOS_PlayerDataStorage encrypts at rest). A key of another shape
 /// refuses the file. When absent, a placeholder every game shares is used
 /// with a warning; a later real key makes existing saves unreadable, so set
-/// one before shipping if this module's cloud saves are used.
+/// one before shipping if this module's cloud saves are used. `sum_stats`
+/// lists the stats the portal defines with SUM aggregation, which EOS does
+/// not report: set_stat sends those their rise, any other its value.
 inline constexpr nx::string_view kDefaultConfigPath = "/config/store_egs.ini";
 
 struct ServiceConfig {
@@ -40,6 +44,7 @@ struct ServiceConfig {
   nx::string client_id;
   nx::string client_secret;
   nx::string encryption_key;
+  nx::vector<nx::string> sum_stats;
 };
 
 /// Reads and validates an INI file at @p path. Empty if the file does not
